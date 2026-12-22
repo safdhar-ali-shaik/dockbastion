@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   Boxes,
@@ -22,8 +23,16 @@ import {
 } from "recharts";
 
 import type { DashboardData } from "../hooks/useDashboardData";
-import { formatDate, formatDuration, formatRelative, imageName } from "../lib/format";
+import {
+  formatDate,
+  formatDuration,
+  formatRelative,
+  imageName,
+  shortImageId,
+} from "../lib/format";
 import type { PageKey } from "../app/navigation";
+import { getMonitoringEvents } from "../lib/api";
+import { dashboardConfig } from "../lib/config";
 import {
   Button,
   EmptyState,
@@ -33,11 +42,13 @@ import {
   ScanStatusBadge,
   SeverityBadge,
 } from "../components/ui";
+import type { MonitoringEventListResponse, ScanStatus } from "../lib/types";
 
 interface OverviewPageProps {
   data: DashboardData;
   scanAllPending: boolean;
   onNavigate: (page: PageKey) => void;
+  onShowImages: (filter: "all" | ScanStatus) => void;
   onScanAll: () => void;
   onRetry: () => void;
 }
@@ -63,14 +74,55 @@ export function OverviewPage({
   data,
   scanAllPending,
   onNavigate,
+  onShowImages,
   onScanAll,
   onRetry,
 }: OverviewPageProps) {
   const [activityRange, setActivityRange] = useState<ActivityRange>(7);
+  const [monitoring, setMonitoring] =
+    useState<MonitoringEventListResponse | null>(null);
+  const [monitoringError, setMonitoringError] = useState<string | null>(null);
+  const monitoringInFlight = useRef(false);
+  const refreshMonitoring = useCallback(async () => {
+    if (monitoringInFlight.current) return;
+    monitoringInFlight.current = true;
+    try {
+      setMonitoring(await getMonitoringEvents());
+      setMonitoringError(null);
+    } catch (error) {
+      setMonitoringError(
+        error instanceof Error ? error.message : "Could not load recent changes.",
+      );
+    } finally {
+      monitoringInFlight.current = false;
+    }
+  }, []);
+  useEffect(() => {
+    void refreshMonitoring();
+    const intervalId = window.setInterval(
+      () => void refreshMonitoring(),
+      dashboardConfig.monitoringPollIntervalMs,
+    );
+    return () => window.clearInterval(intervalId);
+  }, [refreshMonitoring]);
   const completedScans = data.scans.filter((scan) => scan.status === "completed");
-  const scannedImageCount = new Set(
-    completedScans.map((scan) => scan.image_id),
-  ).size;
+  const scannedLocalImages = data.images.filter(
+    (image) => image.scan_status === "completed",
+  );
+  const scannedImageCount = scannedLocalImages.length;
+  const scoredImages = scannedLocalImages.filter(
+    (image) => image.health_score !== null,
+  );
+  const averageHealthScore =
+    scoredImages.length === 0
+      ? null
+      : Math.round(
+          scoredImages.reduce(
+            (total, image) => total + (image.health_score ?? 0),
+            0,
+          ) /
+            scoredImages.length,
+        );
   const awaitingScans = data.images.filter(
     (image) => image.scan_status === "not_scanned",
   ).length;
@@ -168,13 +220,13 @@ export function OverviewPage({
           <div className="max-w-2xl">
             <p className="inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-mint/80">
               <ShieldCheck size={13} />
-              Local-first image security
+              Local-first image security, with ECR support
             </p>
             <h1 className="mt-3 text-xl font-semibold tracking-[-0.035em] text-slate-50 sm:text-2xl">
               Know what’s inside your images.
             </h1>
             <p className="mt-2 max-w-xl text-xs leading-6 text-slate-400 sm:text-sm">
-              Discover local images, scan them with Trivy, and follow changes over time — without sending image data to a cloud service.
+              Scan local Docker inventory or ECR images with Trivy, then follow scan results over time.
             </p>
           </div>
           <Button
@@ -184,32 +236,43 @@ export function OverviewPage({
             onClick={onScanAll}
             disabled={scanAllPending || imageError !== undefined || data.images.length === 0}
           >
-            {scanAllPending ? "Queueing scans…" : "Scan local images"}
+            {scanAllPending ? "Queueing scans…" : "Scan local inventory"}
           </Button>
         </div>
       </section>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="overview-metrics grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <MetricCard
           label="Local images"
           value={imageError ? "—" : data.images.length}
           helper="Discovered on this Docker Engine"
           icon={Boxes}
           tint="blue"
+          onClick={() => onShowImages("all")}
         />
         <MetricCard
-          label="Scanned images"
+          label="Scanned local images"
           value={data.errors.scans ? "—" : scannedImageCount}
-          helper="Images with a completed Trivy scan"
+          helper="Local images with a successful scan"
           icon={CheckCircle2}
           tint="mint"
+          onClick={() => onShowImages("completed")}
         />
         <MetricCard
           label="Awaiting scan"
           value={imageError ? "—" : awaitingScans}
-          helper={failedScans ? `${failedScans} failed · retry available` : "Local images not yet scanned"}
+          helper={failedScans ? `${failedScans} local failed · retry available` : "Local images not yet scanned"}
           icon={ScanLine}
           tint="amber"
+          onClick={() => onShowImages("not_scanned")}
+        />
+        <MetricCard
+          label="Average health score"
+          value={averageHealthScore === null ? "—" : `${averageHealthScore}/100`}
+          helper="Successful local scans only"
+          icon={ShieldCheck}
+          tint="blue"
+          onClick={() => onShowImages("completed")}
         />
         <MetricCard
           label="Current findings"
@@ -220,9 +283,10 @@ export function OverviewPage({
                 ? data.findings.length
                 : "—"
           }
-          helper={hasCompletedScans ? "From latest completed scans" : "No completed scans yet"}
+          helper={hasCompletedScans ? "From latest local and ECR scans" : "No completed scans yet"}
           icon={ShieldCheck}
           tint="rose"
+          onClick={() => onNavigate("vulnerabilities")}
         />
       </div>
 
@@ -261,7 +325,7 @@ export function OverviewPage({
                   onClick={onScanAll}
                   disabled={scanAllPending || data.images.length === 0}
                 >
-                  {data.images.length === 0 ? "No local images" : "Scan local images"}
+                  {data.images.length === 0 ? "No local images" : "Scan local inventory"}
                 </Button>
               }
             />
@@ -300,7 +364,8 @@ export function OverviewPage({
                       paddingAngle={3}
                       stroke="none"
                       isAnimationActive
-                      animationDuration={550}
+                      animationDuration={760}
+                      animationEasing="ease-out"
                     >
                       {severityCounts.map((entry) => (
                         <Cell
@@ -346,6 +411,81 @@ export function OverviewPage({
               </div>
             </div>
           )}
+        </Panel>
+
+        <Panel className="overflow-hidden">
+          <div className="flex items-center justify-between border-b border-line/70 px-5 py-4">
+            <div className="flex items-center gap-2">
+              <Activity size={15} className="text-mint" />
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.17em] text-slate-500">
+                  Monitoring
+                </p>
+                <h2 className="mt-1 text-sm font-semibold text-slate-100">
+                  Recent changes
+                </h2>
+              </div>
+            </div>
+            <span className="text-[10px] text-slate-500">
+              Updates every {Math.round(dashboardConfig.monitoringPollIntervalMs / 1000)}s
+            </span>
+          </div>
+          {monitoringError ? (
+            <div className="p-5">
+              <ErrorState
+                message={monitoringError}
+                onRetry={() => void refreshMonitoring()}
+              />
+            </div>
+          ) : monitoring === null ? (
+            <div className="h-24 animate-pulse bg-white/[0.015]" />
+          ) : monitoring.events.length === 0 ? (
+            <EmptyState
+              icon={Activity}
+              title="No changes recorded yet"
+              description="New local images, tag changes, and changed findings from rescans will appear here."
+            />
+          ) : (
+            <div className="divide-y divide-line/50">
+              {monitoring.events.slice(0, 5).map((event) => (
+                <div key={event.id} className="flex items-start gap-3 px-5 py-3.5">
+                  <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-mint/80" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-slate-200">
+                      {event.message}
+                    </p>
+                    <p className="mt-1 font-mono text-[10px] text-slate-600">
+                      {shortImageId(event.image_id)}
+                    </p>
+                  </div>
+                  <span
+                    className="shrink-0 text-[10px] text-slate-600"
+                    title={formatDate(event.occurred_at)}
+                  >
+                    {formatRelative(event.occurred_at)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+              Compliance
+            </p>
+            <p className="mt-1 text-sm font-semibold text-slate-200">
+              Not assessed
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              No compliance benchmark is configured. Health scores summarize
+              Trivy vulnerability findings only.
+            </p>
+          </div>
+          <span className="rounded-full border border-amber-400/20 bg-amber-400/[0.07] px-3 py-1.5 text-[10px] font-medium text-amber-200">
+            Benchmark not configured
+          </span>
         </Panel>
 
         <Panel className="overflow-hidden">
@@ -445,7 +585,11 @@ export function OverviewPage({
         ) : (
           <div className="h-[240px] px-3 py-4 sm:px-5">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={activityData} margin={{ top: 8, right: 10, left: -18, bottom: 0 }}>
+              <AreaChart
+                key={activityRange}
+                data={activityData}
+                margin={{ top: 8, right: 10, left: -18, bottom: 0 }}
+              >
                 <defs>
                   <linearGradient id="completedScansFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#6de0b0" stopOpacity={0.28} />
@@ -493,7 +637,8 @@ export function OverviewPage({
                   fill="url(#completedScansFill)"
                   activeDot={{ r: 4, strokeWidth: 0 }}
                   isAnimationActive
-                  animationDuration={450}
+                  animationDuration={720}
+                  animationEasing="ease-out"
                 />
                 <Area
                   type="monotone"
@@ -504,7 +649,8 @@ export function OverviewPage({
                   fill="url(#failedScansFill)"
                   activeDot={{ r: 4, strokeWidth: 0 }}
                   isAnimationActive
-                  animationDuration={450}
+                  animationDuration={720}
+                  animationEasing="ease-out"
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -519,7 +665,7 @@ export function OverviewPage({
             <span className="h-2 w-2 rounded-full bg-rose-400" />
             Failed
           </span>
-          <span className="ml-auto">Derived from persisted local scan history</span>
+          <span className="ml-auto">Derived from persisted scan history</span>
         </div>
       </Panel>
 
@@ -606,7 +752,7 @@ export function OverviewPage({
             ? `Data refreshed ${formatDate(data.updatedAt)}`
             : "Waiting for first data refresh"}
         </span>
-        <span>All counts are derived from local Docker Engine and Trivy responses.</span>
+        <span>Inventory counts are local Docker; findings and history can include ECR.</span>
       </div>
     </div>
   );

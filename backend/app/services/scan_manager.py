@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from requests.exceptions import RequestException
 
 from app.schemas.images import ImageSummary
-from app.schemas.scans import ScanRecord, VulnerabilityFinding
+from app.schemas.scans import ScanRecord, ScanTarget, VulnerabilityFinding
 from app.services.docker_engine import canonical_image_id
 from app.services.trivy_scanner import TrivyScanError
 from app.storage.local_store import LocalStore
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 class Scanner(Protocol):
     def scan_image(
         self,
-        image_id: str,
+        target: ScanTarget,
         scan_id: str,
     ) -> list[VulnerabilityFinding]: ...
 
@@ -34,18 +34,39 @@ class ScanAlreadyActive(RuntimeError):
 
 
 class ScanManager:
-    def __init__(self, local_store: LocalStore, scanner: Scanner) -> None:
+    def __init__(
+        self,
+        local_store: LocalStore,
+        scanner: Scanner,
+        max_workers: int = 5,
+    ) -> None:
+        if max_workers < 1:
+            raise ValueError("max_workers must be at least one")
         self._local_store = local_store
         self._scanner = scanner
         self._executor = ThreadPoolExecutor(
-            max_workers=1,
+            max_workers=max_workers,
             thread_name_prefix="trivy-scan",
         )
         self._active_image_ids: set[str] = set()
         self._lock = Lock()
 
-    def enqueue(self, image: ImageSummary) -> ScanRecord:
-        image_id = canonical_image_id(image.image_id)
+    def enqueue(self, image: ImageSummary | ScanTarget) -> ScanRecord:
+        if isinstance(image, ImageSummary):
+            target = ScanTarget(
+                image_id=canonical_image_id(image.image_id),
+                image_tags=image.repo_tags,
+            )
+        else:
+            target = image
+            if target.source == "local":
+                target = target.model_copy(
+                    update={"image_id": canonical_image_id(target.image_id)}
+                )
+            elif not target.image_ref or not target.aws_profile or not target.region:
+                raise ValueError("ECR scan target is missing its registry details.")
+
+        image_id = target.image_id
         with self._lock:
             if image_id in self._active_image_ids:
                 raise ScanAlreadyActive(
@@ -60,7 +81,13 @@ class ScanManager:
             scan = ScanRecord(
                 id=str(uuid4()),
                 image_id=image_id,
-                image_tags=image.repo_tags,
+                source=target.source,
+                image_tags=target.image_tags,
+                image_ref=target.image_ref,
+                aws_profile=target.aws_profile,
+                region=target.region,
+                account_id=target.account_id,
+                repository=target.repository,
                 status="queued",
                 started_at=datetime.now(timezone.utc),
             )
@@ -79,7 +106,8 @@ class ScanManager:
         try:
             scan["status"] = "running"
             self._local_store.save_scan_record(scan)
-            findings = self._scanner.scan_image(scan["image_id"], scan["id"])
+            target = ScanTarget.model_validate(scan)
+            findings = self._scanner.scan_image(target, scan["id"])
         except (
             DockerException,
             OSError,

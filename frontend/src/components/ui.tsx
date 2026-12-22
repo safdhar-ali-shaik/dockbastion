@@ -82,30 +82,83 @@ export function MetricCard({
   helper,
   icon: Icon,
   tint = "mint",
+  onClick,
 }: {
   label: string;
   value: string | number;
   helper: string;
   icon: LucideIcon;
   tint?: "mint" | "blue" | "amber" | "rose";
+  onClick?: () => void;
 }) {
-  return (
-    <div className="metric-card">
+  const content = (
+    <>
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-400">{label}</p>
           <p className="mt-3 text-[27px] font-semibold leading-none tracking-[-0.045em] text-slate-100">
-            {value}
+            <span key={String(value)} className="metric-value">
+              {value}
+            </span>
           </p>
         </div>
         <div className={`metric-icon metric-icon-${tint}`}>
           <Icon size={17} strokeWidth={1.9} />
         </div>
       </div>
-      <div className="mt-4 flex items-center gap-1.5 text-[11px] text-slate-500">
+      <div className="mt-4 flex items-center justify-between gap-2 text-[11px] text-slate-500">
         <span>{helper}</span>
+        {onClick && (
+          <ArrowUpRight
+            aria-hidden="true"
+            className="metric-open-icon"
+            size={14}
+          />
+        )}
       </div>
-    </div>
+    </>
+  );
+  const className = `metric-card ${onClick ? "w-full cursor-pointer text-left" : ""}`;
+  return onClick ? (
+    <button type="button" className={className} onClick={onClick}>
+      {content}
+    </button>
+  ) : (
+    <div className={className}>{content}</div>
+  );
+}
+
+export function ImageHealthBadge({
+  score,
+}: {
+  score: number | null;
+}) {
+  if (score === null) {
+    return (
+      <span
+        className="status-badge status-neutral"
+        title="A completed scan is required to calculate a health score."
+      >
+        Not assessed
+      </span>
+    );
+  }
+
+  const category =
+    score >= 90
+      ? { label: "Healthy", classes: "border-mint/20 bg-mint/[0.07] text-mint" }
+      : score >= 70
+        ? { label: "At risk", classes: "border-amber-400/20 bg-amber-400/[0.07] text-amber-200" }
+        : { label: "Poor", classes: "border-rose-400/20 bg-rose-400/[0.07] text-rose-200" };
+
+  return (
+    <span
+      className={`status-badge ${category.classes}`}
+      aria-label={`Health score ${score} out of 100: ${category.label}`}
+      title={`Vulnerability-based score: ${score}/100`}
+    >
+      {score} · {category.label}
+    </span>
   );
 }
 

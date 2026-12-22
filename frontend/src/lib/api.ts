@@ -1,5 +1,8 @@
 import type {
   DockerImage,
+  ECRImageListResponse,
+  ECRProfile,
+  ECRRepository,
   HealthResponse,
   ImageListResponse,
   MonitoringEventListResponse,
@@ -47,10 +50,14 @@ async function getJson<T>(path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function postJson<T>(path: string): Promise<T> {
+async function postJson<T>(path: string, data?: unknown): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     method: "POST",
-    headers: { Accept: "application/json" },
+    headers: {
+      Accept: "application/json",
+      ...(data === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
@@ -128,6 +135,41 @@ export function scanImage(imageId: string): Promise<ScanRecord> {
 
 export function scanAllImages(): Promise<ScanAllResponse> {
   return postJson<ScanAllResponse>("/scans");
+}
+
+export function getECRProfiles(): Promise<ECRProfile[]> {
+  return getJson<ECRProfile[]>("/ecr/profiles");
+}
+
+export function getECRRepositories(
+  profile: string,
+  region: string,
+): Promise<ECRRepository[]> {
+  const query = new URLSearchParams({ profile, region });
+  return getJson<ECRRepository[]>(`/ecr/repositories?${query}`);
+}
+
+export function getECRImages(
+  profile: string,
+  region: string,
+  repository: string,
+): Promise<ECRImageListResponse> {
+  const query = new URLSearchParams({ profile, region, repository });
+  return getJson<ECRImageListResponse>(`/ecr/images?${query}`);
+}
+
+export function scanECRImage(
+  profile: string,
+  region: string,
+  repository: string,
+  digest: string,
+): Promise<ScanRecord> {
+  return postJson<ScanRecord>("/ecr/scans", {
+    profile,
+    region,
+    repository,
+    digest,
+  });
 }
 
 export function getMonitoringEvents(): Promise<MonitoringEventListResponse> {

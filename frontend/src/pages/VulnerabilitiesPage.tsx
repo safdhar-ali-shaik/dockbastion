@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   ExternalLink,
@@ -52,17 +53,29 @@ export function VulnerabilitiesPage({
   const [descending, setDescending] = useState(false);
   const [selectedFinding, setSelectedFinding] =
     useState<VulnerabilityFinding | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const selectedFindingImage = selectedFinding
     ? data.images.find((item) => item.image_id === selectedFinding.image_id)
     : undefined;
 
   useEffect(() => {
     if (!selectedFinding) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeButtonRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setSelectedFinding(null);
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
+    };
   }, [selectedFinding]);
 
   const findings = useMemo(() => {
@@ -248,7 +261,7 @@ export function VulnerabilitiesPage({
             description={
               data.scans.some((scan) => scan.status === "completed")
                 ? "The latest successful scans returned no vulnerability findings."
-                : "Scan a local Docker image with Trivy to see actual findings here."
+                : "Scan a local Docker or ECR image with Trivy to see actual findings here."
             }
           />
         ) : findings.length === 0 ? (
@@ -346,7 +359,7 @@ export function VulnerabilitiesPage({
         )}
       </Panel>
 
-      {selectedFinding && (
+      {selectedFinding && createPortal(
         <div
           className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           onMouseDown={(event) => {
@@ -375,6 +388,7 @@ export function VulnerabilitiesPage({
                 </p>
               </div>
               <button
+                ref={closeButtonRef}
                 className="icon-button"
                 aria-label="Close vulnerability details"
                 onClick={() => setSelectedFinding(null)}
@@ -433,7 +447,8 @@ export function VulnerabilitiesPage({
               </p>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

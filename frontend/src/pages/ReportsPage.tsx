@@ -31,7 +31,7 @@ export function ReportsPage({ data }: ReportsPageProps) {
           <SectionHeading
             eyebrow="Export center"
             title="Security reports"
-            description="Download findings from the latest successful Trivy scan for each local image."
+            description="Download findings from the latest successful Trivy scan for each eligible local or ECR image."
           />
         </div>
         <div className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">

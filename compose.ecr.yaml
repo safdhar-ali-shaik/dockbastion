@@ -1,0 +1,14 @@
+services:
+  backend:
+    environment:
+      AWS_CONFIG_FILE: /home/dockbastion/.aws/config
+      AWS_SHARED_CREDENTIALS_FILE: /home/dockbastion/.aws/credentials
+      AWS_SDK_LOAD_CONFIG: "1"
+      AWS_ECR_DISABLE_CACHE: "true"
+    volumes:
+      - type: bind
+        source: ${AWS_CONFIG_DIR:?Set AWS_CONFIG_DIR to the host AWS config directory}
+        target: /home/dockbastion/.aws
+        read_only: true
+        bind:
+          create_host_path: false

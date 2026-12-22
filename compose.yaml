@@ -32,57 +32,14 @@ services:
 
   backend:
     build:
-      context: ./backend
-      pull: true
-      args:
-        PYTHON_BASE_IMAGE: "${PYTHON_BASE_IMAGE:-python:3.12-alpine3.22}"
-        TRIVY_BASE_IMAGE: "${TRIVY_BASE_IMAGE:-aquasec/trivy:0.77.0}"
-    restart: unless-stopped
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    tmpfs:
-      - /tmp
-    environment:
-      STATE_PATH: /data/state.json
-      DOCKER_PROXY_URL: http://docker-proxy:2375
-      DOCKER_API_VERSION: "${DOCKER_API_VERSION:-1.41}"
-      DOCKER_TIMEOUT_SECONDS: "${DOCKER_TIMEOUT_SECONDS:-5}"
-      DOCKER_ARCHIVE_TIMEOUT_SECONDS: "${DOCKER_ARCHIVE_TIMEOUT_SECONDS:-300}"
-      TRIVY_BINARY: /usr/local/bin/trivy
-      TRIVY_CACHE_PATH: /var/cache/trivy
-      SCAN_TIMEOUT_SECONDS: "${SCAN_TIMEOUT_SECONDS:-3600}"
-      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
-    volumes:
-      - app_data:/data
-      - trivy_cache:/var/cache/trivy
-    networks:
-      - backend
-      - frontend
-      - outbound
-    depends_on:
-      docker-proxy:
-        condition: service_healthy
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"
-      interval: 20s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-
-  frontend:
-    build:
-      context: ./frontend
+      context: .
+      dockerfile: backend/Dockerfile
       pull: true
       args:
         NODE_BASE_IMAGE: "${NODE_BASE_IMAGE:-node:22-alpine}"
-        NGINX_BASE_IMAGE: "${FRONTEND_NGINX_BASE_IMAGE:-nginxinc/nginx-unprivileged:1.29-alpine}"
+        GO_BASE_IMAGE: "${GO_BASE_IMAGE:-golang:1.24-alpine}"
+        PYTHON_BASE_IMAGE: "${PYTHON_BASE_IMAGE:-python:3.12-alpine3.22}"
+        TRIVY_BASE_IMAGE: "${TRIVY_BASE_IMAGE:-aquasec/trivy:0.77.0}"
         VITE_SCAN_POLL_INTERVAL_MS: "${VITE_SCAN_POLL_INTERVAL_MS:-2500}"
         VITE_MONITORING_POLL_INTERVAL_MS: "${VITE_MONITORING_POLL_INTERVAL_MS:-30000}"
     restart: unless-stopped
@@ -92,25 +49,41 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /var/cache/nginx
-      - /var/run
       - /tmp
+    environment:
+      STATE_PATH: /data/state.sqlite3
+      SCAN_RETENTION_DAYS: "${SCAN_RETENTION_DAYS:-30}"
+      SCAN_WORKERS: "${SCAN_WORKERS:-5}"
+      DOCKER_PROXY_URL: http://docker-proxy:2375
+      DOCKER_API_VERSION: "${DOCKER_API_VERSION:-1.41}"
+      DOCKER_TIMEOUT_SECONDS: "${DOCKER_TIMEOUT_SECONDS:-5}"
+      DOCKER_ARCHIVE_TIMEOUT_SECONDS: "${DOCKER_ARCHIVE_TIMEOUT_SECONDS:-300}"
+      TRIVY_BINARY: /usr/local/bin/trivy
+      TRIVY_CACHE_PATH: /var/cache/trivy
+      SCAN_WORK_PATH: /tmp/dockbastion-scans
+      SCAN_TIMEOUT_SECONDS: "${SCAN_TIMEOUT_SECONDS:-3600}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    volumes:
+      - app_data:/data
+      - trivy_cache:/var/cache/trivy
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     networks:
-      - frontend
-      - frontend_ingress
+      - backend
+      - outbound
     depends_on:
-      backend:
+      docker-proxy:
         condition: service_healthy
     healthcheck:
       test:
-        - CMD-SHELL
-        - wget -qO- http://127.0.0.1:3000/healthz | grep -qx ok
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health/live', timeout=2)"
       interval: 20s
       timeout: 5s
       retries: 3
-      start_period: 5s
+      start_period: 10s
 
 volumes:
   app_data:
@@ -119,10 +92,4 @@ volumes:
 networks:
   backend:
     internal: true
-  frontend:
-    internal: true
   outbound:
-  frontend_ingress:
-    driver: bridge
-    driver_opts:
-      com.docker.network.bridge.enable_ip_masquerade: "false"

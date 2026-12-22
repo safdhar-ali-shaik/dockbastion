@@ -5,18 +5,43 @@ from pydantic import BaseModel, Field
 
 
 ScanStatus = Literal["queued", "running", "completed", "failed"]
+ScanSource = Literal["local", "ecr"]
+ECRImageScanStatus = Literal[
+    "not_scanned",
+    "queued",
+    "running",
+    "completed",
+    "failed",
+]
 
 
 class ScanRecord(BaseModel):
     id: str
     image_id: str
+    source: ScanSource = "local"
     image_tags: list[str] = Field(default_factory=list)
+    image_ref: str | None = None
+    aws_profile: str | None = None
+    region: str | None = None
+    account_id: str | None = None
+    repository: str | None = None
     status: ScanStatus
     started_at: datetime
     finished_at: datetime | None = None
     duration_ms: int | None = Field(default=None, ge=0)
     vulnerability_count: int | None = Field(default=None, ge=0)
     error: str | None = None
+
+
+class ScanTarget(BaseModel):
+    image_id: str
+    source: ScanSource = "local"
+    image_tags: list[str] = Field(default_factory=list)
+    image_ref: str | None = None
+    aws_profile: str | None = None
+    region: str | None = None
+    account_id: str | None = None
+    repository: str | None = None
 
 
 class VulnerabilityFinding(BaseModel):
@@ -37,7 +62,35 @@ class VulnerabilityFinding(BaseModel):
 class ScanSubmission(BaseModel):
     scan_id: str
     image_id: str
+    source: ScanSource = "local"
     status: ScanStatus
+
+
+class ECRProfile(BaseModel):
+    name: str
+
+
+class ECRRepository(BaseModel):
+    name: str
+    uri: str
+
+
+class ECRImage(BaseModel):
+    image_id: str
+    digest: str
+    image_tags: list[str] = Field(default_factory=list)
+    image_ref: str
+    size_bytes: int
+    pushed_at: datetime | None = None
+    scan_status: ECRImageScanStatus = "not_scanned"
+    last_scanned_at: datetime | None = None
+    vulnerability_count: int | None = None
+    health_score: int | None = None
+
+
+class ECRImageListResponse(BaseModel):
+    images: list[ECRImage]
+    total: int
 
 
 class ScanHistoryResponse(BaseModel):

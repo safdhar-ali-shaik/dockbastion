@@ -15,6 +15,7 @@ export interface DockerImage {
   scan_status: ScanStatus;
   last_scanned_at: string | null;
   vulnerability_count: number | null;
+  health_score: number | null;
 }
 
 export interface ImageListResponse {
@@ -25,13 +26,46 @@ export interface ImageListResponse {
 export interface ScanRecord {
   id: string;
   image_id: string;
+  source: "local" | "ecr";
   image_tags: string[];
+  image_ref: string | null;
+  aws_profile: string | null;
+  region: string | null;
+  account_id: string | null;
+  repository: string | null;
   status: Exclude<ScanStatus, "not_scanned">;
   started_at: string;
   finished_at: string | null;
   duration_ms: number | null;
   vulnerability_count: number | null;
   error: string | null;
+}
+
+export interface ECRProfile {
+  name: string;
+}
+
+export interface ECRRepository {
+  name: string;
+  uri: string;
+}
+
+export interface ECRImage {
+  image_id: string;
+  digest: string;
+  image_tags: string[];
+  image_ref: string;
+  size_bytes: number;
+  pushed_at: string | null;
+  scan_status: ScanStatus;
+  last_scanned_at: string | null;
+  vulnerability_count: number | null;
+  health_score: number | null;
+}
+
+export interface ECRImageListResponse {
+  images: ECRImage[];
+  total: number;
 }
 
 export interface ScanHistoryResponse {
@@ -63,6 +97,7 @@ export interface HealthResponse {
   status: "healthy" | "degraded";
   application: string;
   docker_engine: "available" | "unavailable";
+  scan_workers: number;
 }
 
 export interface ScanAllResponse {

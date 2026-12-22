@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Menu,
   RefreshCw,
-  ShieldCheck,
   X,
 } from "lucide-react";
 
@@ -13,12 +12,12 @@ import type { PageKey } from "./navigation";
 import { pageTitles } from "./navigation";
 import { HistoryPage } from "../pages/HistoryPage";
 import { ImagesPage } from "../pages/ImagesPage";
-import { MonitoringPage } from "../pages/MonitoringPage";
 import { ReportsPage } from "../pages/ReportsPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import { VulnerabilitiesPage } from "../pages/VulnerabilitiesPage";
-import { scanAllImages, scanImage } from "../lib/api";
+import { scanAllImages, scanECRImage, scanImage } from "../lib/api";
 import { LoadingState } from "../components/ui";
+import type { ECRImage, ScanStatus } from "../lib/types";
 
 const OverviewPage = lazy(() =>
   import("../pages/OverviewPage").then((module) => ({
@@ -37,8 +36,25 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scanAllPending, setScanAllPending] = useState(false);
   const [scanningIds, setScanningIds] = useState<Set<string>>(() => new Set());
+  const [imageFilterRequest, setImageFilterRequest] = useState<{
+    filter: "all" | ScanStatus;
+    requestId: number;
+  }>({ filter: "all", requestId: 0 });
   const [toast, setToast] = useState<Toast | null>(null);
   const toastTimer = useRef<number | null>(null);
+
+  function showImages(filter: "all" | ScanStatus) {
+    setImageFilterRequest((current) => ({
+      filter,
+      requestId: current.requestId + 1,
+    }));
+    setActivePage("images");
+  }
+
+  function navigateTo(page: PageKey) {
+    if (page === "images") showImages("all");
+    else setActivePage(page);
+  }
 
   useEffect(
     () => () => {
@@ -46,6 +62,10 @@ export default function App() {
     },
     [],
   );
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [activePage]);
 
   function notify(nextToast: Toast) {
     setToast(nextToast);
@@ -75,6 +95,38 @@ export default function App() {
       setScanningIds((current) => {
         const next = new Set(current);
         next.delete(imageId);
+        return next;
+      });
+    }
+  }
+
+  async function handleScanECRImage(
+    profile: string,
+    region: string,
+    repository: string,
+    image: ECRImage,
+  ) {
+    setScanningIds((current) => new Set(current).add(image.image_id));
+    try {
+      const scan = await scanECRImage(profile, region, repository, image.digest);
+      notify({
+        kind: "success",
+        message:
+          scan.status === "queued"
+            ? "ECR image scan added to the queue."
+            : `Scan status: ${scan.status}.`,
+      });
+      await data.refresh(true);
+    } catch (error) {
+      notify({
+        kind: "error",
+        message:
+          error instanceof Error ? error.message : "Could not queue ECR image scan.",
+      });
+    } finally {
+      setScanningIds((current) => {
+        const next = new Set(current);
+        next.delete(image.image_id);
         return next;
       });
     }
@@ -114,16 +166,16 @@ export default function App() {
         : "checking";
 
   return (
-    <div className="app-shell min-h-screen bg-ink text-slate-100 lg:flex">
+    <div className="app-shell min-h-screen text-slate-100 lg:flex">
       <Sidebar
         activePage={activePage}
         open={mobileMenuOpen}
-        onNavigate={setActivePage}
+        onNavigate={navigateTo}
         onClose={() => setMobileMenuOpen(false)}
       />
 
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
-        <header className="topbar sticky top-0 z-20 flex h-[68px] items-center justify-between border-b border-line/70 bg-[#0b111c]/90 px-4 backdrop-blur-xl sm:px-7 lg:px-9">
+        <header className="topbar sticky top-0 z-20 flex h-[68px] items-center justify-between border-b border-cyan-100/[0.07] bg-[#081723]/80 px-4 backdrop-blur-2xl sm:px-7 lg:px-9">
           <div className="flex min-w-0 items-center gap-3">
             <button
               className="icon-button lg:hidden"
@@ -191,24 +243,14 @@ export default function App() {
                 className={data.refreshing ? "animate-spin" : ""}
               />
             </button>
-            <div className="hidden h-7 w-px bg-line sm:block" />
-            <div className="hidden items-center gap-2 sm:flex">
-              <div className="flex h-7 w-7 items-center justify-center rounded-full border border-line bg-panelRaised text-slate-300">
-                <ShieldCheck size={14} />
-              </div>
-              <span className="text-[10px] font-medium text-slate-400">Local</span>
-            </div>
           </div>
         </header>
 
         <main className="mx-auto w-full max-w-[1540px] flex-1 px-4 py-6 sm:px-7 sm:py-7 lg:px-9 lg:py-8">
-          <div className="mb-6 flex items-end justify-between gap-4 lg:hidden">
+          <div className="mb-6 sm:hidden">
             <p className="max-w-xl text-xs leading-5 text-slate-500">
               {pageTitles[activePage].subtitle}
             </p>
-            <span className="shrink-0 rounded-full border border-mint/15 bg-mint/[0.05] px-2 py-1 text-[9px] font-medium text-mint">
-              LOCAL ONLY
-            </span>
           </div>
 
           {activePage === "overview" && (
@@ -218,6 +260,7 @@ export default function App() {
                   data={data}
                   scanAllPending={scanAllPending}
                   onNavigate={setActivePage}
+                  onShowImages={showImages}
                   onScanAll={() => void handleScanAll()}
                   onRetry={() => void data.refresh(true)}
                 />
@@ -227,9 +270,14 @@ export default function App() {
           <div className={`page-transition ${activePage === "images" ? "" : "hidden"}`}>
             <ImagesPage
               data={data}
+              initialStatusFilter={imageFilterRequest.filter}
+              filterRequestId={imageFilterRequest.requestId}
               scanningIds={scanningIds}
               scanAllPending={scanAllPending}
               onScan={(imageId) => void handleScanImage(imageId)}
+              onScanECR={(profile, region, repository, image) =>
+                handleScanECRImage(profile, region, repository, image)
+              }
               onScanAll={() => void handleScanAll()}
               onRetry={() => void data.refresh(true)}
             />
@@ -246,13 +294,6 @@ export default function App() {
               onRetry={() => void data.refresh(true)}
             />
           </div>
-          <div className={`page-transition ${activePage === "monitoring" ? "" : "hidden"}`}>
-            <MonitoringPage
-              data={data}
-              active={activePage === "monitoring"}
-              onRetry={() => void data.refresh(true)}
-            />
-          </div>
           <div className={`page-transition ${activePage === "reports" ? "" : "hidden"}`}>
             <ReportsPage data={data} />
           </div>
@@ -264,8 +305,8 @@ export default function App() {
           </div>
         </main>
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line/60 px-4 py-3.5 text-[9px] text-slate-600 sm:px-7 lg:px-9">
-          <span>DockBastion · Local Docker image security</span>
-          <span>Docker socket remains isolated from the frontend.</span>
+          <span>DockBastion · Container image security</span>
+          <span>Docker socket access is isolated behind the private proxy.</span>
         </footer>
       </div>
 

@@ -152,7 +152,7 @@ def _pdf_report(
         severity_counts[severity] = severity_counts.get(severity, 0) + 1
 
     lines = [
-        "DockBastion - Docker Image Security Report",
+        "DockBastion - Container Image Security Report",
         f"Generated: {generated_at.isoformat()}",
         f"Current vulnerability findings: {len(findings)}",
         "Severity: "

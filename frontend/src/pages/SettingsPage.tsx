@@ -42,20 +42,26 @@ export function SettingsPage({ data, onRetry }: SettingsPageProps) {
         <div className="divide-y divide-line/60">
           <SettingRow
             icon={ScanLine}
-            title="Scan mode"
-            detail="Manual scans only; scan jobs run one at a time in the backend."
-            value="Local images"
+            title="Scan queue"
+            detail="Scans start when requested and run concurrently up to the configured worker limit."
+            value="Manual"
+          />
+          <SettingRow
+            icon={Activity}
+            title="Parallel workers"
+            detail="Set SCAN_WORKERS from 1 to 16. Concurrent Trivy scans use memory for scan caching."
+            value={data.health ? `${data.health.scan_workers} workers` : "Loading"}
           />
           <SettingRow
             icon={Container}
             title="Image source"
-            detail="Images already present in the connected Docker Engine. No pulls or pushes."
-            value="Docker Engine"
+            detail="Local Docker Engine images and ECR repositories available to configured AWS profiles."
+            value="Local + ECR"
           />
           <SettingRow
             icon={ShieldAlert}
             title="Scanner"
-            detail="Trivy CLI scans a temporary archive exported from the local image."
+            detail="Trivy scans a temporary local archive or reads an ECR image by digest without importing it into Docker."
             value="Trivy"
           />
           <SettingRow
@@ -66,15 +72,15 @@ export function SettingsPage({ data, onRetry }: SettingsPageProps) {
           />
           <SettingRow
             icon={Clock3}
-            title="Monitoring polling"
-            detail="Inventory checks run only while the Monitoring page is open. Set the interval in .env and rebuild the frontend."
+            title="Overview updates"
+            detail="Inventory checks and recent changes refresh while Overview is open. Set the interval in .env and rebuild the frontend."
             value={`Every ${formatInterval(dashboardConfig.monitoringPollIntervalMs)}`}
           />
           <SettingRow
             icon={Network}
             title="Vulnerability database"
-            detail="The backend needs outbound network access to update Trivy's vulnerability database."
-            value="Backend only"
+            detail="The app needs outbound network access for Trivy database updates and remote ECR scans."
+            value="App only"
           />
         </div>
       </Panel>
@@ -88,7 +94,7 @@ export function SettingsPage({ data, onRetry }: SettingsPageProps) {
                 Service status
               </p>
               <h2 className="mt-1 text-sm font-semibold text-slate-100">
-                Local backend health
+                Application health
               </h2>
             </div>
           </div>
@@ -179,7 +185,7 @@ export function SettingsPage({ data, onRetry }: SettingsPageProps) {
                 About DockBastion
               </h2>
               <p className="mt-1.5 text-[11px] leading-5 text-slate-500">
-                A local-first Docker image security dashboard. Inventory and findings are sourced from your Docker Engine and Trivy, not sample data.
+                A local-first container image security dashboard. Inventory comes from Docker or ECR; findings are sourced from Trivy, not sample data.
               </p>
             </div>
           </div>

@@ -1,15 +1,16 @@
 import json
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 
 import docker
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import (
+    get_ecr_service,
     get_docker_engine,
     get_local_store,
     get_scan_manager,
@@ -17,8 +18,15 @@ from app.api.dependencies import (
 from app.core.config import Settings
 from app.main import app
 from app.schemas.images import ImageSummary
-from app.schemas.scans import ScanRecord, VulnerabilityFinding
+from app.schemas.scans import (
+    ECRImage,
+    ECRRepository,
+    ScanRecord,
+    ScanTarget,
+    VulnerabilityFinding,
+)
 from app.services.docker_engine import InvalidImageIdentifier
+from app.services.image_health import calculate_image_health_score
 from app.services.scan_manager import ScanManager
 from app.services.trivy_scanner import TrivyScanner, parse_trivy_report
 from app.storage.local_store import LocalStore
@@ -131,6 +139,147 @@ def test_health_reports_docker_connectivity(client):
     assert response.json()["docker_engine"] == "available"
 
 
+def test_ecr_browse_routes_return_profiles_repositories_and_images(client):
+    class FakeECRService:
+        def list_profiles(self) -> list[str]:
+            return ["team-readonly"]
+
+        def list_repositories(self, profile: str, region: str) -> list[ECRRepository]:
+            assert profile == "team-readonly"
+            assert region == "us-east-1"
+            return [
+                ECRRepository(
+                    name="services/api",
+                    uri="123456789012.dkr.ecr.us-east-1.amazonaws.com/services/api",
+                )
+            ]
+
+        def list_images(
+            self, profile: str, region: str, repository: str
+        ) -> list[ECRImage]:
+            assert profile == "team-readonly"
+            assert region == "us-east-1"
+            assert repository == "services/api"
+            return [
+                ECRImage(
+                    image_id="ecr://123456789012/us-east-1/services/api@sha256:"
+                    + ("b" * 64),
+                    digest="sha256:" + ("b" * 64),
+                    image_ref="123456789012.dkr.ecr.us-east-1.amazonaws.com/"
+                    "services/api@sha256:"
+                    + ("b" * 64),
+                    size_bytes=1024,
+                )
+            ]
+
+    app.dependency_overrides[get_ecr_service] = lambda: FakeECRService()
+
+    profiles = client.get("/api/v1/ecr/profiles")
+    repositories = client.get(
+        "/api/v1/ecr/repositories",
+        params={"profile": "team-readonly", "region": "us-east-1"},
+    )
+    images = client.get(
+        "/api/v1/ecr/images",
+        params={
+            "profile": "team-readonly",
+            "region": "us-east-1",
+            "repository": "services/api",
+        },
+    )
+
+    assert profiles.status_code == 200
+    assert profiles.json() == [{"name": "team-readonly"}]
+    assert repositories.status_code == 200
+    assert repositories.json()[0]["name"] == "services/api"
+    assert images.status_code == 200
+    assert images.json()["total"] == 1
+    assert images.json()["images"][0]["digest"] == "sha256:" + ("b" * 64)
+    assert images.json()["images"][0]["scan_status"] == "not_scanned"
+
+
+def test_ecr_scan_endpoint_queues_digest_target(client):
+    digest = "sha256:" + ("c" * 64)
+    target = ScanTarget(
+        image_id=f"ecr://123456789012/us-east-1/services/api@{digest}",
+        source="ecr",
+        image_tags=["stable"],
+        image_ref=(
+            "123456789012.dkr.ecr.us-east-1.amazonaws.com/"
+            f"services/api@{digest}"
+        ),
+        aws_profile="team-readonly",
+        region="us-east-1",
+        account_id="123456789012",
+        repository="services/api",
+    )
+
+    class FakeECRService:
+        def create_scan_target(
+            self, profile: str, region: str, repository: str, image_digest: str
+        ) -> ScanTarget:
+            assert (profile, region, repository, image_digest) == (
+                "team-readonly",
+                "us-east-1",
+                "services/api",
+                digest,
+            )
+            return target
+
+    class FakeECRScanManager:
+        def enqueue(self, scan_target: ScanTarget) -> ScanRecord:
+            return ScanRecord(
+                id="123e4567-e89b-12d3-a456-426614174001",
+                image_id=scan_target.image_id,
+                source=scan_target.source,
+                image_tags=scan_target.image_tags,
+                image_ref=scan_target.image_ref,
+                aws_profile=scan_target.aws_profile,
+                region=scan_target.region,
+                account_id=scan_target.account_id,
+                repository=scan_target.repository,
+                status="queued",
+                started_at=datetime.now(timezone.utc),
+            )
+
+    app.dependency_overrides[get_ecr_service] = lambda: FakeECRService()
+    app.dependency_overrides[get_scan_manager] = lambda: FakeECRScanManager()
+    response = client.post(
+        "/api/v1/ecr/scans",
+        json={
+            "profile": "team-readonly",
+            "region": "us-east-1",
+            "repository": "services/api",
+            "digest": digest,
+        },
+    )
+
+    assert response.status_code == 202
+    assert response.json()["source"] == "ecr"
+    assert response.json()["image_ref"].endswith(digest)
+
+
+def test_health_response_includes_security_headers(client):
+    response = client.get("/health/live")
+
+    assert response.status_code == 200
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    health = client.get("/api/v1/health")
+    assert health.json()["scan_workers"] >= 1
+
+
+def test_image_health_score_uses_documented_severity_weights():
+    assert calculate_image_health_score([]) == 100
+    assert calculate_image_health_score(
+        [{"severity": "HIGH"}, {"severity": "MEDIUM"}]
+    ) == 72
+    assert calculate_image_health_score(
+        [{"severity": "CRITICAL"}] * 3
+    ) == 0
+
+
 def test_api_exposes_no_docker_mutation_or_container_lifecycle_routes():
     api_paths = app.openapi()["paths"]
     mutating_routes = {
@@ -144,6 +293,7 @@ def test_api_exposes_no_docker_mutation_or_container_lifecycle_routes():
     assert mutating_routes == {
         ("/api/v1/images/{image_id}/scan", "POST"),
         ("/api/v1/scans", "POST"),
+        ("/api/v1/ecr/scans", "POST"),
     }
     assert not any(
         "container" in path or path.endswith("/build")
@@ -175,8 +325,8 @@ def test_latest_scan_data_is_persisted_and_returned(client, tmp_path: Path):
     assert response.json()["images"][0]["last_scanned_at"] == "2026-01-02T03:05:05Z"
 
 
-def test_local_store_persists_scan_data_as_json(tmp_path: Path):
-    path = tmp_path / "state.json"
+def test_local_store_persists_scan_data_in_sqlite(tmp_path: Path):
+    path = tmp_path / "state.sqlite3"
     local_store = LocalStore(path)
     local_store.initialize()
     state = local_store.read_state()
@@ -194,7 +344,7 @@ def test_local_store_persists_scan_data_as_json(tmp_path: Path):
 
     reopened_store = LocalStore(path)
     assert reopened_store.latest_scans_by_image()[IMAGE_ID]["id"] == "scan-1"
-    assert path.read_text(encoding="utf-8").lstrip().startswith("{")
+    assert path.read_bytes().startswith(b"SQLite format 3")
 
 
 def test_invalid_identifier_is_rejected_by_validator():
@@ -274,6 +424,7 @@ def test_trivy_scanner_passes_array_arguments_and_removes_archive(tmp_path: Path
         state_path=tmp_path / "state.json",
         trivy_binary="trivy-test",
         trivy_cache_path=tmp_path / "trivy-cache",
+        scan_work_path=tmp_path / "scan-work",
         scan_timeout_seconds=20,
     )
     scanner = TrivyScanner(
@@ -287,8 +438,82 @@ def test_trivy_scanner_passes_array_arguments_and_removes_archive(tmp_path: Path
     assert isinstance(command, list)
     assert command[:2] == ["trivy-test", "image"]
     assert "--input" in command
+    assert command[command.index("--cache-backend") + 1] == "memory"
     assert "shell" not in observed["kwargs"]
     assert not Path(command[command.index("--input") + 1]).exists()
+    assert list((tmp_path / "scan-work").iterdir()) == []
+
+
+def test_trivy_scanner_uses_remote_ecr_source_and_profile(tmp_path: Path):
+    observed: dict[str, object] = {}
+
+    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        observed["command"] = command
+        observed["kwargs"] = kwargs
+        output_path = Path(command[command.index("--output") + 1])
+        output_path.write_text(json.dumps({"Results": []}), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    settings = Settings(
+        trivy_binary="trivy-test",
+        trivy_cache_path=tmp_path / "trivy-cache",
+        scan_work_path=tmp_path / "scan-work",
+        scan_timeout_seconds=20,
+    )
+    scanner = TrivyScanner(settings, run_process=fake_run)
+    target = ScanTarget(
+        image_id="ecr://123456789012/us-east-1/team/api@sha256:" + ("a" * 64),
+        source="ecr",
+        image_ref="123456789012.dkr.ecr.us-east-1.amazonaws.com/team/api@sha256:" + ("a" * 64),
+        aws_profile="team-readonly",
+        region="us-east-1",
+        account_id="123456789012",
+        repository="team/api",
+    )
+
+    assert scanner.scan_image(target, "scan-ecr-1") == []
+    command = observed["command"]
+    kwargs = observed["kwargs"]
+    assert isinstance(command, list)
+    assert "--image-src" in command
+    assert command[command.index("--image-src") + 1] == "remote"
+    assert target.image_ref in command
+    assert "--input" not in command
+    assert isinstance(kwargs, dict)
+    assert kwargs["env"]["AWS_PROFILE"] == "team-readonly"
+    assert not list((tmp_path / "scan-work").iterdir())
+
+
+def test_sqlite_store_prunes_scans_older_than_retention(tmp_path: Path):
+    store = LocalStore(tmp_path / "retention.sqlite3", retention_days=30)
+    store.initialize()
+    old_scan = _completed_scan(
+        "123e4567-e89b-12d3-a456-426614174000",
+        (datetime.now(timezone.utc) - timedelta(days=31)).isoformat(),
+    )
+
+    store.save_scan_record(old_scan, findings=[_finding(old_scan["id"], "CVE-2026-1234")])
+
+    assert store.read_state()["scans"] == []
+    assert store.read_state()["findings"] == []
+
+
+def test_sqlite_store_imports_legacy_json_once(tmp_path: Path):
+    from app.storage.legacy_json_store import LegacyJsonStore
+
+    legacy_path = tmp_path / "state.json"
+    legacy = LegacyJsonStore(legacy_path)
+    legacy.initialize()
+    state = legacy.read_state()
+    state["scans"].append(
+        _completed_scan("scan-legacy", datetime.now(timezone.utc).isoformat())
+    )
+    legacy.write_state(state)
+
+    store = LocalStore(tmp_path / "state.sqlite3")
+    store.initialize()
+
+    assert store.read_state()["scans"][0]["id"] == "scan-legacy"
 
 
 def test_scan_manager_persists_completed_scan_and_findings(tmp_path: Path):
@@ -313,9 +538,10 @@ def test_scan_manager_persists_completed_scan_and_findings(tmp_path: Path):
     class FakeScanner:
         def scan_image(
             self,
-            image_id: str,
+            target: ScanTarget,
             scan_id: str,
         ) -> list[VulnerabilityFinding]:
+            assert target.image_id == IMAGE_ID
             completed.set()
             return [finding.model_copy(update={"scan_id": scan_id})]
 
@@ -338,6 +564,44 @@ def test_scan_manager_persists_completed_scan_and_findings(tmp_path: Path):
         assert saved["status"] == "completed"
         assert saved["vulnerability_count"] == 1
         assert store.read_state()["findings"][0]["cve_id"] == "CVE-2026-1234"
+    finally:
+        manager.shutdown()
+
+
+def test_scan_manager_runs_scans_in_parallel_up_to_worker_limit(tmp_path: Path):
+    store = LocalStore(tmp_path / "parallel.sqlite3")
+    store.initialize()
+    both_scans_started = Barrier(2)
+
+    class ParallelScanner:
+        def scan_image(
+            self,
+            target: ScanTarget,
+            scan_id: str,
+        ) -> list[VulnerabilityFinding]:
+            both_scans_started.wait(timeout=3)
+            return []
+
+    manager = ScanManager(store, ParallelScanner(), max_workers=2)
+    images = [
+        ImageSummary(
+            image_id="sha256:" + (hex(index)[2:] * 64),
+            repo_tags=[f"example/api:{index}"],
+            size_bytes=1024,
+            created_at="2026-01-02T03:04:05Z",
+        )
+        for index in (1, 2)
+    ]
+    try:
+        for image in images:
+            manager.enqueue(image)
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            scans = store.read_state()["scans"]
+            if len(scans) == 2 and all(scan["status"] == "completed" for scan in scans):
+                break
+            time.sleep(0.01)
+        assert all(scan["status"] == "completed" for scan in store.read_state()["scans"])
     finally:
         manager.shutdown()
 

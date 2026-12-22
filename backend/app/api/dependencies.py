@@ -13,6 +13,7 @@ from app.services.docker_engine import (
     DockerResponseError,
     create_docker_engine,
 )
+from app.services.ecr import ECRService
 from app.services.scan_manager import ScanManager
 from app.storage.local_store import LocalStore
 
@@ -21,7 +22,8 @@ logger = logging.getLogger(__name__)
 
 @lru_cache
 def get_local_store() -> LocalStore:
-    return LocalStore(get_settings().state_path)
+    settings = get_settings()
+    return LocalStore(settings.state_path, settings.scan_retention_days)
 
 
 def get_docker_engine() -> Iterator[DockerEngine]:
@@ -59,3 +61,7 @@ def get_local_image_ids(
 
 def get_scan_manager(request: Request) -> ScanManager:
     return request.app.state.scan_manager
+
+
+def get_ecr_service() -> ECRService:
+    return ECRService()

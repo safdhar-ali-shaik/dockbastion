@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 
-import { brandIcon, navigationItems, type PageKey } from "../app/navigation";
+import { navigationItems, type PageKey } from "../app/navigation";
 
 interface SidebarProps {
   activePage: PageKey;
@@ -15,8 +15,6 @@ export function Sidebar({
   onNavigate,
   onClose,
 }: SidebarProps) {
-  const BrandIcon = brandIcon;
-
   return (
     <>
       {open && (
@@ -33,8 +31,13 @@ export function Sidebar({
       >
         <div className="flex h-[76px] items-center justify-between border-b border-line/70 px-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-mint/20 bg-mint/10 text-mint">
-              <BrandIcon size={19} strokeWidth={2.2} />
+            <div className="flex h-10 w-10 items-center justify-center">
+              <img
+                src="/dockbastion-mark.svg"
+                alt=""
+                aria-hidden="true"
+                className="h-10 w-10"
+              />
             </div>
             <div>
               <div className="text-[15px] font-semibold tracking-[0.01em] text-slate-100">
@@ -89,10 +92,10 @@ export function Sidebar({
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-mint/40" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-mint" />
               </span>
-              <span className="text-xs font-medium text-slate-300">Local workspace</span>
+              <span className="text-xs font-medium text-slate-300">Scan sources</span>
             </div>
             <p className="mt-2 text-[11px] leading-5 text-slate-500">
-              Scans run against images on this Docker Engine only.
+              Scan local Docker images or browse configured Amazon ECR profiles.
             </p>
           </div>
           <div className="mt-4 flex items-center justify-between px-1 text-[10px] uppercase tracking-[0.12em] text-slate-600">

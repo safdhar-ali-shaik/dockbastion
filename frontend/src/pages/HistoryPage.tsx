@@ -120,7 +120,7 @@ export function HistoryPage({ data, onRetry }: HistoryPageProps) {
           <EmptyState
             icon={Clock3}
             title="No scan history"
-            description="Start a scan on one of your local images to create the first history record."
+            description="Scan a local Docker or ECR image to create the first history record."
           />
         ) : scans.length === 0 ? (
           <EmptyState

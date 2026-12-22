@@ -10,7 +10,7 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background: #090e17;
+  background: #07121c;
   color: #e2e8f0;
   font-optical-sizing: auto;
 }
@@ -22,16 +22,24 @@
 html {
   min-width: 360px;
   min-height: 100%;
-  background: #090e17;
+  scroll-behavior: smooth;
+  scroll-padding-top: 84px;
+  background: #07121c;
 }
 
 body {
   min-width: 360px;
   min-height: 100vh;
   margin: 0;
+  overscroll-behavior-y: contain;
   background:
-    radial-gradient(ellipse at 68% -12%, rgba(35, 75, 79, 0.14), transparent 38%),
-    #090e17;
+    radial-gradient(ellipse at 76% -14%, rgba(40, 124, 132, 0.2), transparent 42%),
+    linear-gradient(165deg, #091824 0%, #07121c 52%, #09131d 100%);
+}
+
+#root {
+  min-height: 100vh;
+  isolation: isolate;
 }
 
 button,
@@ -67,13 +75,13 @@ select:focus-visible {
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: rgba(165, 210, 220, 0.025);
 }
 
 ::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: #334155;
+  background: #315564;
   background-clip: padding-box;
 }
 
@@ -83,23 +91,136 @@ select:focus-visible {
     --chart-tooltip-border: #334155;
     --chart-tooltip-text: #f1f5f9;
     --chart-tooltip-muted: #94a3b8;
-    background:
-      radial-gradient(ellipse at 82% 0%, rgba(37, 73, 79, 0.07), transparent 35%),
-      #090e17;
+    position: relative;
+    isolation: isolate;
+    background: transparent;
+  }
+
+  .app-shell::before {
+    position: fixed;
+    z-index: -1;
+    inset: 0;
+    background-image:
+      linear-gradient(180deg, rgba(7, 18, 28, 0.08), rgba(7, 18, 28, 0.42)),
+      url("/sea-contours.svg");
+    background-repeat: no-repeat;
+    background-position: center, right -90px top -110px;
+    background-size: cover, min(1200px, 100vw) auto;
+    content: "";
+    opacity: 0.46;
+    pointer-events: none;
   }
 
   .panel-surface {
     @apply rounded-xl border border-line/80 bg-panel/75 shadow-panel transition-colors duration-200;
+    border-color: rgba(121, 164, 180, 0.14);
+    background:
+      linear-gradient(145deg, rgba(18, 34, 48, 0.88), rgba(11, 23, 36, 0.88));
+    box-shadow: 0 18px 52px rgba(0, 0, 0, 0.2);
+    backdrop-filter: blur(18px);
   }
 
   .overview-hero {
     background:
-      radial-gradient(ellipse at 86% 0%, rgba(109, 224, 176, 0.1), transparent 42%),
-      linear-gradient(115deg, rgba(17, 26, 39, 0.96), rgba(13, 21, 33, 0.92));
+      radial-gradient(ellipse at 87% 2%, rgba(92, 218, 204, 0.15), transparent 42%),
+      linear-gradient(115deg, rgba(15, 32, 46, 0.96), rgba(10, 23, 36, 0.9));
+    box-shadow: 0 26px 72px rgba(0, 0, 0, 0.22);
   }
 
   .metric-card {
     @apply rounded-xl border border-line/80 bg-panel/75 p-4 shadow-panel transition-all duration-200 hover:-translate-y-0.5 hover:border-mint/20 hover:shadow-[0_16px_40px_rgba(0,0,0,0.24)] sm:p-5;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-color: rgba(121, 164, 180, 0.16);
+    background:
+      linear-gradient(145deg, rgba(18, 34, 48, 0.92), rgba(10, 22, 35, 0.9));
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16);
+    transition:
+      transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 300ms ease,
+      box-shadow 420ms ease,
+      background 300ms ease;
+  }
+
+  .metric-card::before {
+    position: absolute;
+    z-index: -1;
+    inset: -1px;
+    background:
+      radial-gradient(ellipse at 8% 0%, rgba(85, 205, 198, 0.11), transparent 58%),
+      linear-gradient(110deg, transparent 22%, rgba(126, 238, 219, 0.1) 48%, transparent 72%);
+    content: "";
+    opacity: 0;
+    transform: translateX(-22%);
+    transition:
+      opacity 450ms ease,
+      transform 700ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .metric-card > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .metric-card:hover,
+  .metric-card:focus-visible {
+    transform: translateY(-4px) scale(1.012);
+    border-color: rgba(111, 224, 203, 0.34);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.3), 0 0 24px rgba(76, 195, 186, 0.06);
+  }
+
+  .metric-card:hover::before,
+  .metric-card:focus-visible::before {
+    opacity: 1;
+    transform: translateX(10%);
+  }
+
+  .metric-card:active {
+    transform: translateY(-1px) scale(0.992);
+  }
+
+  .metric-value {
+    display: inline-block;
+    animation: value-arrive 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .metric-card .metric-open-icon {
+    flex-shrink: 0;
+    color: #607488;
+    opacity: 0.75;
+    transform: translate(-2px, 2px);
+    transition:
+      color 250ms ease,
+      opacity 250ms ease,
+      transform 350ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .metric-card:hover .metric-open-icon,
+  .metric-card:focus-visible .metric-open-icon {
+    color: #8af0cb;
+    opacity: 1;
+    transform: translate(1px, -1px);
+  }
+
+  .overview-metrics .metric-card {
+    animation: tile-arrive 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .overview-metrics .metric-card:nth-child(2) {
+    animation-delay: 55ms;
+  }
+
+  .overview-metrics .metric-card:nth-child(3) {
+    animation-delay: 110ms;
+  }
+
+  .overview-metrics .metric-card:nth-child(4) {
+    animation-delay: 165ms;
+  }
+
+  .overview-metrics .metric-card:nth-child(5) {
+    animation-delay: 220ms;
   }
 
   .metric-icon {
@@ -260,7 +381,48 @@ select:focus-visible {
   }
 
   .page-transition:not(.hidden) {
-    animation: page-enter 220ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+    animation: page-enter 400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    transform-origin: 50% 12%;
+  }
+
+  .page-transition:not(.hidden) .panel-surface {
+    animation: panel-arrive 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .page-transition:not(.hidden) .panel-surface:nth-child(2) {
+    animation-delay: 45ms;
+  }
+
+  .page-transition:not(.hidden) .panel-surface:nth-child(3) {
+    animation-delay: 90ms;
+  }
+
+  .page-transition:not(.hidden) .data-table tbody tr:nth-child(-n + 6) {
+    animation: row-arrive 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .page-transition:not(.hidden) .data-table tbody tr:nth-child(2) {
+    animation-delay: 35ms;
+  }
+
+  .page-transition:not(.hidden) .data-table tbody tr:nth-child(3) {
+    animation-delay: 60ms;
+  }
+
+  .page-transition:not(.hidden) .data-table tbody tr:nth-child(4) {
+    animation-delay: 85ms;
+  }
+
+  .page-transition:not(.hidden) .data-table tbody tr:nth-child(5) {
+    animation-delay: 110ms;
+  }
+
+  .page-transition:not(.hidden) .data-table tbody tr:nth-child(6) {
+    animation-delay: 135ms;
+  }
+
+  .topbar {
+    box-shadow: 0 12px 36px rgba(1, 9, 17, 0.2);
   }
 
   .modal-backdrop {
@@ -279,6 +441,10 @@ select:focus-visible {
     filter: drop-shadow(0 0 7px currentColor);
     opacity: 0.86;
   }
+
+  .recharts-wrapper {
+    animation: chart-arrive 760ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
 }
 
 @keyframes toast-in {
@@ -295,8 +461,72 @@ select:focus-visible {
 
 @keyframes page-enter {
   from {
-    transform: translateY(7px);
+    filter: blur(4px);
+    transform: translate3d(0, 15px, 0) scale(0.994);
     opacity: 0;
+  }
+
+  to {
+    filter: blur(0);
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes tile-arrive {
+  from {
+    filter: blur(3px);
+    transform: translate3d(0, 16px, 0) scale(0.985);
+    opacity: 0;
+  }
+
+  to {
+    filter: blur(0);
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes panel-arrive {
+  from {
+    transform: translate3d(0, 10px, 0);
+    opacity: 0.62;
+  }
+
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes row-arrive {
+  from {
+    transform: translate3d(0, 5px, 0);
+    opacity: 0.4;
+  }
+
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes chart-arrive {
+  from {
+    filter: blur(2px);
+    opacity: 0.5;
+  }
+
+  to {
+    filter: blur(0);
+    opacity: 1;
+  }
+}
+
+@keyframes value-arrive {
+  from {
+    transform: translateY(7px);
+    opacity: 0.35;
   }
 
   to {
@@ -334,6 +564,7 @@ select:focus-visible {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
   }
 }

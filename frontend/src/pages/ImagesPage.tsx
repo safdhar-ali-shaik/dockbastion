@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownWideNarrow,
   ArrowUpDown,
@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 import type { DashboardData } from "../hooks/useDashboardData";
-import type { ScanStatus } from "../lib/types";
+import type { ECRImage, ScanStatus } from "../lib/types";
 import {
   formatBytes,
   formatDate,
@@ -23,10 +23,12 @@ import {
   imageTag,
   shortImageId,
 } from "../lib/format";
+import { ECRImagesPanel } from "./ECRImagesPanel";
 import {
   Button,
   EmptyState,
   ErrorState,
+  ImageHealthBadge,
   Panel,
   ScanStatusBadge,
   SectionHeading,
@@ -38,9 +40,17 @@ type StatusFilter = "all" | ScanStatus;
 
 interface ImagesPageProps {
   data: DashboardData;
+  initialStatusFilter: StatusFilter;
+  filterRequestId: number;
   scanningIds: Set<string>;
   scanAllPending: boolean;
   onScan: (imageId: string) => void;
+  onScanECR: (
+    profile: string,
+    region: string,
+    repository: string,
+    image: ECRImage,
+  ) => Promise<void>;
   onScanAll: () => void;
   onRetry: () => void;
 }
@@ -56,17 +66,28 @@ const statusOptions: Array<{ value: StatusFilter; label: string }> = [
 
 export function ImagesPage({
   data,
+  initialStatusFilter,
+  filterRequestId,
   scanningIds,
   scanAllPending,
   onScan,
+  onScanECR,
   onScanAll,
   onRetry,
 }: ImagesPageProps) {
+  const [source, setSource] = useState<"local" | "ecr">("local");
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [descending, setDescending] = useState(false);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSource("local");
+    setQuery("");
+    setStatusFilter(initialStatusFilter);
+    setSelectedImageId(null);
+  }, [filterRequestId, initialStatusFilter]);
 
   const visibleImages = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -116,6 +137,47 @@ export function ImagesPage({
     }
   }
 
+  const sourceTabs = (
+    <div className="flex gap-2" role="tablist" aria-label="Image source">
+      <button
+        className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+          source === "local"
+            ? "border-mint/30 bg-mint/10 text-mint"
+            : "border-line bg-panel/60 text-slate-400 hover:text-slate-200"
+        }`}
+        role="tab"
+        aria-selected={source === "local"}
+        onClick={() => setSource("local")}
+      >
+        Local Docker
+      </button>
+      <button
+        className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+          source === "ecr"
+            ? "border-mint/30 bg-mint/10 text-mint"
+            : "border-line bg-panel/60 text-slate-400 hover:text-slate-200"
+        }`}
+        role="tab"
+        aria-selected={source === "ecr"}
+        onClick={() => setSource("ecr")}
+      >
+        Amazon ECR
+      </button>
+    </div>
+  );
+
+  if (source === "ecr") {
+    return (
+      <div className="space-y-5">
+        {sourceTabs}
+        <ECRImagesPanel
+          scanningIds={scanningIds}
+          onScan={onScanECR}
+        />
+      </div>
+    );
+  }
+
   if (data.loading) {
     return (
       <Panel>
@@ -130,6 +192,7 @@ export function ImagesPage({
 
   return (
     <div className="space-y-5">
+      {sourceTabs}
       {data.errors.images && (
         <ErrorState message={data.errors.images} onRetry={onRetry} />
       )}
@@ -222,7 +285,7 @@ export function ImagesPage({
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="data-table min-w-[880px]">
+            <table className="data-table min-w-[980px]">
               <thead>
                 <tr>
                   <th>
@@ -248,6 +311,7 @@ export function ImagesPage({
                       Findings <ArrowUpDown size={12} />
                     </button>
                   </th>
+                  <th>Health score</th>
                   <th />
                 </tr>
               </thead>
@@ -313,6 +377,7 @@ export function ImagesPage({
                           </span>
                         )}
                       </td>
+                      <td><ImageHealthBadge score={image.health_score} /></td>
                       <td>
                         <Button
                           variant="ghost"
@@ -393,6 +458,12 @@ export function ImagesPage({
                 />
                 <Detail label="Architecture" value={selectedImage.architecture ?? "Unknown"} />
                 <Detail label="OS" value={selectedImage.operating_system ?? "Unknown"} />
+                <div className="col-span-2 rounded-lg border border-line/70 bg-panelRaised/40 p-3">
+                  <p className="text-[10px] text-slate-500">Vulnerability health score</p>
+                  <div className="mt-2">
+                    <ImageHealthBadge score={selectedImage.health_score} />
+                  </div>
+                </div>
               </div>
               {selectedImage.repo_tags.length > 1 && (
                 <div className="mt-4 rounded-lg border border-line/70 bg-panelRaised/40 p-3">

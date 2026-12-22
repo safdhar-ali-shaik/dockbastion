@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import Settings
-from app.schemas.scans import VulnerabilityFinding
+from app.schemas.scans import ScanTarget, VulnerabilityFinding
 from app.services.docker_engine import DockerEngine, create_docker_engine
 
 
@@ -28,29 +28,23 @@ class TrivyScanner:
 
     def scan_image(
         self,
-        image_id: str,
+        target: ScanTarget | str,
         scan_id: str,
     ) -> list[VulnerabilityFinding]:
+        if isinstance(target, str):
+            target = ScanTarget(image_id=target)
         cache_path = self._settings.trivy_cache_path
         cache_path.mkdir(parents=True, exist_ok=True)
+        work_path = self._settings.scan_work_path
+        work_path.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
             prefix="dockbastion-scan-",
-            dir=cache_path,
+            dir=work_path,
         ) as temporary_directory:
-            archive_path = Path(temporary_directory) / "image.tar"
             report_path = Path(temporary_directory) / "report.json"
-
-            engine = self._docker_engine_factory(self._settings)
-            try:
-                engine.export_image(image_id, archive_path)
-            finally:
-                engine.close()
-
             command = [
                 self._settings.trivy_binary,
                 "image",
-                "--input",
-                str(archive_path),
                 "--scanners",
                 "vuln",
                 "--format",
@@ -59,19 +53,39 @@ class TrivyScanner:
                 str(report_path),
                 "--cache-dir",
                 str(cache_path),
+                # The filesystem scan cache locks across processes.
+                "--cache-backend",
+                "memory",
                 "--quiet",
             ]
+            if target.source == "local":
+                archive_path = Path(temporary_directory) / "image.tar"
+                engine = self._docker_engine_factory(self._settings)
+                try:
+                    engine.export_image(target.image_id, archive_path)
+                finally:
+                    engine.close()
+                command[2:2] = ["--input", str(archive_path)]
+            else:
+                if not target.image_ref or not target.aws_profile:
+                    raise TrivyScanError("ECR scan target is missing its registry credentials.")
+                command[2:2] = ["--image-src", "remote"]
+                command.append(target.image_ref)
             try:
+                process_env = {
+                    **os.environ,
+                    "TRIVY_CACHE_DIR": str(cache_path),
+                }
+                if target.aws_profile:
+                    process_env["AWS_PROFILE"] = target.aws_profile
+                    process_env["AWS_SDK_LOAD_CONFIG"] = "1"
                 result = self._run_process(
                     command,
                     check=False,
                     capture_output=True,
                     text=True,
                     timeout=self._settings.scan_timeout_seconds,
-                    env={
-                        **os.environ,
-                        "TRIVY_CACHE_DIR": str(cache_path),
-                    },
+                    env=process_env,
                 )
             except subprocess.TimeoutExpired as error:
                 raise TrivyScanError(
@@ -89,7 +103,7 @@ class TrivyScanner:
             except (OSError, json.JSONDecodeError) as error:
                 raise TrivyScanError("Trivy did not produce valid JSON output.") from error
 
-            return parse_trivy_report(report, image_id, scan_id)
+            return parse_trivy_report(report, target.image_id, scan_id)
 
 
 def parse_trivy_report(

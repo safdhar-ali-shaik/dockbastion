@@ -19,6 +19,7 @@ class ImageSummary(BaseModel):
     scan_status: ScanStatus = "not_scanned"
     last_scanned_at: datetime | None = None
     vulnerability_count: int | None = None
+    health_score: int | None = None
 
 
 class ImageListResponse(BaseModel):
@@ -30,3 +31,4 @@ class HealthResponse(BaseModel):
     status: Literal["healthy", "degraded"]
     application: str
     docker_engine: Literal["available", "unavailable"]
+    scan_workers: int
